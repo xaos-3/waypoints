@@ -1,12 +1,12 @@
 <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Waypoints</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f7f7ef;color:#143e37;font:16px system-ui}main{max-width:740px;margin:auto;padding:24px 18px 80px}header,nav,.row,section{display:flex;align-items:center;justify-content:space-between;gap:10px}header{font-weight:800;font-size:21px;letter-spacing:-.8px}small,footer{font:13px system-ui;color:#57736a;letter-spacing:0}button,input{font:inherit;color:inherit;border:1px solid #d6ded6;background:white;padding:12px;border-radius:14px;min-height:46px;cursor:pointer}button{font-weight:600}button:disabled{opacity:.45}nav{margin:28px 0 16px}nav button{width:46px;font-size:22px;padding:6px}h1{font:normal 34px Georgia;margin:0 0 4px}center{position:relative}#date{position:absolute;inset:0;width:100%;opacity:0}#map{background:#e3eadc;border-radius:22px;overflow:hidden;position:relative;height:clamp(195px,31vh,320px);display:grid;place-items:center}#map img{position:absolute;width:256px;height:256px}#map a{position:absolute;bottom:0;right:0;background:#fffe;color:inherit;font-size:11px;padding:3px}b{display:grid;place-items:center;background:#f7b454;color:#143e37;border:2px solid white;border-radius:50%;width:32px;height:32px;flex:none}#map b{position:absolute;transform:translate(-50%,-50%)}.primary{background:#10584a;color:white;width:100%;border:none;padding:17px;margin:15px 0;font-size:18px}section{margin:12px 0}h2{font:26px Georgia;margin:0}.row{padding:15px 0;border-bottom:1px solid #d6ded6}.row span{flex:1;overflow-wrap:anywhere}.row button{border:none;background:none}footer{margin-top:32px}dialog{width:min(94%,470px);border:0;border-radius:22px;color:inherit;padding:22px}dialog::backdrop{background:#062d2777}input,#options button{width:100%;margin:5px 0 12px;min-width:0}label{display:block;font-size:14px;flex:1;min-width:0}input{font-size:16px}#options{max-height:24vh;overflow:auto}#options button{text-align:left;margin:3px 0}#status{font-size:14px}time{font-variant-numeric:tabular-nums}
-button:active{background:#d9eadd;color:#143e37}#map{background:repeating-radial-gradient(ellipse at 95% 130%,#e6eee3 0 16px,#d1e2d5 17px 18px)}#map img{max-width:none}footer{line-height:1.6}#list{padding:12px 0}input[hidden]{display:none}</style>
+button:active{background:#d9eadd;color:#143e37}#map{background:repeating-radial-gradient(ellipse at 95% 130%,#e6eee3 0 16px,#d1e2d5 17px 18px)}#map img{max-width:none}footer{line-height:1.6}#list{padding:12px 0}input[hidden]{display:none}#status{background:#e8f4ec;color:#143e37;padding:12px;border-radius:10px}dialog{max-height:90dvh;overflow:auto}#options button{border-color:#639488}#options{margin-bottom:10px}</style>
 <main><header><span>◉　Waypoints</span><button id=today>Today</button></header>
 <nav><button id=prev aria-label="Previous day">‹</button><center><h1 id=heading></h1><small id=subtitle></small><input aria-label="Choose day" type=date id=date></center><button id=next aria-label="Next day">›</button></nav>
 <div id=map></div><button class=primary id=check>◎　Check in here</button>
 <section><h2>Timeline</h2><button id=add>＋ Add stop</button></section><div id=list></div>
-<section style="flex-wrap:wrap"><button id=bear>Bear .md</button><button id=backup>Backup</button><button id=restore>Restore</button><input hidden id=file type=file accept=".json,application/json"></section><footer>Stored in this browser only. Save a backup before clearing site data. Keep backups private. · Nearby names from OpenStreetMap via Overpass. Map tiles from OpenStreetMap reveal the area viewed. Only Check in here requests your location.</footer></main>
+<section style="flex-wrap:wrap"><button id=bear>Bear .md</button><button id=backup>Backup</button><button id=restore>Restore</button><input hidden id=file type=file accept=".json,application/json"></section><footer>Stored in this browser only. Save a backup before clearing site data. Keep backups private. · Nearby names from OpenStreetMap via Overpass and Nominatim. Map tiles from OpenStreetMap reveal the area viewed. Only Check in here requests your location.</footer></main>
 <dialog id=modal><form id=form><header><span id=title></span><button type=button id=closeBtn aria-label=Cancel>×</button></header><p id=status></p><div id=options></div>
 <label>Place<input id=place required maxlength=120 placeholder="Type a place name"></label>
 <label>Local time<input id=clock type=time required></label>
@@ -90,25 +90,59 @@ function start(gps){
  msg.textContent=gps?'Finding your location…':'Enter the time you were there.'
  $('modal').showModal();$('save').disabled=gps
  if(!gps)return
- function failed(){if(s===session){msg.textContent='GPS unavailable. Allow location in Safari or enter a stop manually.';$('save').disabled=false}}
+ function failed(err){if(s===session){msg.textContent=err?.code===1?'Location permission denied. Enable location access for Waypoints or Safari and try again.':'Location unavailable. Try outside or enter a stop manually.';$('save').disabled=false}}
  if(!navigator.geolocation)return failed()
  navigator.geolocation.getCurrentPosition(async({coords:c})=>{
  if(s!==session)return
  const a=c.latitude,b=c.longitude
  $('lat').value=a;$('lon').value=b;$('save').disabled=false
- msg.textContent='GPS ±'+Math.round(c.accuracy)+' m · Looking for places…'
- try{
- const q='[out:json][timeout:8];is_in('+a+','+b+')->.zones;(nwr(around:110,'+a+','+b+')[name][~"^(amenity|shop|tourism|historic|leisure|railway|office|craft)$"~"."];area.zones[name][~"^(amenity|tourism|historic|leisure|shop)$"~"."];);out center 100;'
- let res=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q}),credentials:'omit',signal:AbortSignal.timeout(12000)})
- let data=await res.json();if(s!==session)return
- let names=new Set()
- for(let item of data.elements){let pt=item.center||item;item.dist=item.type==='area'?-1:Math.round(111320*Math.hypot(pt.lat-a,(pt.lon-b)*Math.cos(a*Math.PI/180)))}
- for(let item of data.elements.sort((x,y)=>x.dist-y.dist)){
- let t=item.tags,n=t['name:en']||t.name;if(names.has(n))continue;names.add(n)
- let btn=el(opts,'button',n+(n!==t.name?' · '+t.name:'')+' · '+(item.dist<0?'within grounds':item.dist+' m'));btn.type='button';btn.onclick=()=>{$('place').value=n;msg.textContent='Confirm the place and save.';opts.replaceChildren()}
+ const label='GPS ±'+Math.round(c.accuracy)+' m · '
+ async function request(url){
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),8500)
+ try{const res=await fetch(url,{credentials:'omit',signal:ctrl.signal,referrerPolicy:'origin'})
+ if(!res.ok)throw Error('HTTP '+res.status)
+ return await res.json()}finally{clearTimeout(timer)}
  }
- msg.textContent='GPS ±'+Math.round(c.accuracy)+' m · '+(names.size?'Choose a place or type its name.':'No nearby names found. Enter a name.')
- }catch{if(s===session)msg.textContent='GPS captured. Lookup unavailable. Enter a name.'}
+ async function lookup(){
+ opts.replaceChildren()
+ msg.textContent=label+'Looking for places…'
+ let places=[],reason='No named places found'
+ try{
+ const q='[out:json][timeout:7];nwr(around:160,'+a+','+b+')[name];out center;'
+ const data=await request('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q))
+ if(s!==session)return
+ for(const item of data.elements){
+ const t=item.tags||{},pt=item.center||item
+ const n=t['name:en']||t.name
+ if(!n||!Number.isFinite(pt.lat)||t.boundary||t.highway&&!t.amenity&&!t.shop&&t.highway!=='bus_stop')continue
+ const dist=Math.round(111320*Math.hypot(pt.lat-a,(pt.lon-b)*Math.cos(a*Math.PI/180)))
+ if(dist>600)continue
+ const type=t.shop||t.amenity||t.tourism||t.historic||t.leisure||t.railway||t.office||''
+ places.push({n,detail:[n!==t.name?t.name:'',type.replaceAll('_',' '),'~'+dist+' m'].filter(Boolean).join(' · '),score:dist+(type?0:65)})
+ }
+ }catch(e){reason='Nearby lookup failed ('+e.message+')'}
+ if(s!==session)return
+ if(!places.length){
+ msg.textContent=label+'Checking the nearest address…'
+ try{
+ const r=await request('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&lat='+a+'&lon='+b)
+ const n=r.name||r.display_name?.split(',').slice(0,3).join(', ')
+ if(n)places.push({n,detail:'Nearest mapped place or address',score:0})
+ }catch{}
+ }
+ if(s!==session)return
+ const names=new Set()
+ for(const {n,detail} of places.sort((x,y)=>x.score-y.score)){
+ if(names.has(n))continue
+ names.add(n)
+ const btn=el(opts,'button',n);btn.type='button';el(btn,'small',detail).style.display='block'
+ btn.onclick=()=>{$('place').value=n.slice(0,120);msg.textContent='Confirm the place and save.';opts.replaceChildren()}
+ }
+ msg.textContent=label+(names.size?'Select a suggestion or type a name.':reason+'. Enter a name or retry.')
+ if(!names.size){const retry=el(opts,'button','Retry nearby search');retry.type='button';retry.onclick=lookup}
+ opts.scrollTop=0
+ }
+ await lookup()
  },failed,{enableHighAccuracy:true,timeout:15000,maximumAge:0})
 }
 $('check').onclick=()=>start(true);$('add').onclick=()=>start(false)
