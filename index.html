@@ -6,11 +6,11 @@ button:active{background:#d9eadd;color:#143e37}#map{background:repeating-radial-
 <nav><button id=prev aria-label="Previous day">‹</button><center><h1 id=heading></h1><small id=subtitle></small><input aria-label="Choose day" type=date id=date></center><button id=next aria-label="Next day">›</button></nav>
 <div id=map></div><button class=primary id=check>◎　Check in here</button>
 <section><h2>Timeline</h2><button id=add>＋ Add stop</button></section><div id=list></div>
-<section style="flex-wrap:wrap"><button id=bear>Bear .md</button><button id=backup>Backup</button><button id=restore>Restore</button><input hidden id=file type=file accept=".json,application/json"></section><footer>Waypoints 3 · Stored in this browser only. Save a backup before clearing site data. Keep backups private. · Nearby names from OpenStreetMap via Overpass and Nominatim. Map tiles from OpenStreetMap reveal the area viewed. Only Check in here requests your location.</footer></main>
+<section style="flex-wrap:wrap"><button id=bear>Bear .md</button><button id=backup>Backup</button><button id=restore>Restore</button><input hidden id=file type=file accept=".json,application/json"></section><footer>Waypoints 4 · Stored in this browser only. Save a backup before clearing site data. Keep backups private. · Nearby names from OpenStreetMap via Overpass and Photon, plus Wikipedia. Map tiles from OpenStreetMap reveal the area viewed. Only Check in here requests your location.</footer></main>
 <dialog id=modal><form id=form><header><span id=title></span><button type=button id=closeBtn aria-label=Cancel>×</button></header><p id=status></p><div id=options></div>
 <label>Place<input id=place required maxlength=120 placeholder="Type a place name"></label>
 <label>Local time<input id=clock type=time required></label>
-<details id=details><summary>Coordinates (optional)</summary><section><label>Latitude<input id=lat type=number step=any min=-90 max=90></label><label>Longitude<input id=lon type=number step=any min=-180 max=180></label></section></details>
+<details id=details><summary>Coordinates (optional)</summary><section><label>Latitude<input id=lat type=number step=any min=-90 max=90></label><label>Longitude<input id=lon type=number step=any min=-180 max=180></label></section><button type=button id=find>Find places at these coordinates</button></details>
 <button class=primary id=save>Save stop</button></form></dialog>
 <script>
 const $=id=>document.getElementById(id),day=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),now=()=>day(new Date()),date=$('date')
@@ -89,16 +89,23 @@ function start(gps){
  $('title').textContent=(gps?'Check in':'Add stop')+' · '+date.value
  msg.textContent=gps?'Finding your location…':'Enter the time you were there.'
  $('modal').showModal();$('save').disabled=gps
+ $('find').onclick=()=>{
+ const lat=$('lat'),lon=$('lon')
+ if(!lat.value||!lon.value||!lat.checkValidity()||!lon.checkValidity())return alert('Enter both coordinates.')
+ $('details').open=false
+ locate({coords:{latitude:+lat.value,longitude:+lon.value}})
+ }
  if(!gps)return
  function failed(err){if(s===session){msg.textContent=err?.code===1?'Location permission denied. Enable location access for Waypoints or Safari and try again.':'Location unavailable. Try outside or enter a stop manually.';$('save').disabled=false}}
  if(!navigator.geolocation)return failed()
- navigator.geolocation.getCurrentPosition(async({coords:c})=>{
+ navigator.geolocation.getCurrentPosition(locate,failed,{enableHighAccuracy:true,timeout:15000,maximumAge:0})
+ async function locate({coords:c}){
  if(s!==session)return
  const a=c.latitude,b=c.longitude
  $('lat').value=a;$('lon').value=b;$('save').disabled=false
- const label='GPS ±'+Math.round(c.accuracy)+' m · '
+ const label=c.accuracy===undefined?'': 'GPS ±'+Math.round(c.accuracy)+' m · '
  async function request(url){
- const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),8500)
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15500)
  try{const res=await fetch(url,{credentials:'omit',signal:ctrl.signal,referrerPolicy:'origin'})
  if(!res.ok)throw Error('HTTP '+res.status)
  return await res.json()}finally{clearTimeout(timer)}
@@ -106,68 +113,61 @@ function start(gps){
  async function lookup(){
  opts.replaceChildren()
  msg.textContent=label+'Looking for places…'
- const places=[],distance=(x,y)=>Math.round(111320*Math.hypot(x-a,(y-b)*Math.cos(a*Math.PI/180)))
- let chosen=false
- function render(loading=false){
- if(s!==session||chosen)return
- opts.replaceChildren()
- const seen=new Set()
- for(const {n,detail} of places.sort((x,y)=>x.score-y.score)){
- if(seen.has(n))continue
- seen.add(n)
- const btn=el(opts,'button',n);btn.type='button';el(btn,'small',detail).style.display='block'
- btn.onclick=()=>{chosen=true;$('place').value=n.slice(0,120);msg.textContent='Confirm the place and save.';opts.replaceChildren()}
+ const places=new Map(),errors=[]
+ let chosen=false,pending=3
+ const dist=(x,y)=>Math.round(111320*Math.hypot(x-a,(y-b)*Math.cos(a*Math.PI/180)))
+ function add(n,d,type,weight){
+ if(!n||!Number.isFinite(d)||d>650)return
+ const k=n.toLowerCase().trim(),score=d+weight
+ if(!places.has(k)||places.get(k).score>score)places.set(k,{n,d,type,score})
  }
- msg.textContent=label+(loading?'Looking for nearby venues…':seen.size?'Choose a venue or enter its name.':'No venue identified. Enter a name to remember it here.')
- if(!loading){
- const btn=el(opts,'button','Search nearby hotels');btn.type='button';btn.onclick=hotels
- if(!seen.size){const retry=el(opts,'button','Retry nearby search');retry.type='button';retry.onclick=lookup}
- }
- }
- try{for(const r of read()){
- if(r.lat===null)continue
- const d=distance(r.lat,r.lon)
- if(d<=65)places.push({n:r.name,detail:'Saved here · ~'+d+' m',score:d-50})
- }}catch{}
- render(true)
- async function hotels(){
+ function render(){
  if(chosen||s!==session)return
- msg.textContent=label+'Searching for hotels…'
- const box=[b-.004,a+.003,b+.004,a-.003].join(',')
- const before=places.length
- let failed=false
- opts.querySelectorAll('button').forEach(btn=>{if(!btn.querySelector('small'))btn.disabled=true})
- try{
- const hotels=await request('https://nominatim.openstreetmap.org/search?format=jsonv2&q=%5Bhotel%5D&bounded=1&limit=15&viewbox='+box)
- for(const r of hotels){
- const d=distance(+r.lat,+r.lon)
- if(r.name&&d<=350&&['hotel','guest_house','hostel','motel','resort'].includes(r.type))places.push({n:r.name,detail:'Hotel · ~'+d+' m',score:d-35})
+ opts.replaceChildren()
+ const sorted=[...places.values()].sort((x,y)=>x.score-y.score)
+ for(const {n,d,type} of sorted.slice(0,60)){
+ const btn=el(opts,'button',n);btn.type='button'
+ el(btn,'small',type+' · ~'+Math.round(d)+' m').style.display='block'
+ btn.onclick=()=>{chosen=true;$('place').value=n.slice(0,120);opts.replaceChildren();msg.textContent='Confirm the place and save.'}
  }
- }catch{failed=true}
+ msg.textContent=label+(pending?'Searching shops and landmarks…':sorted.length?'Choose a place or enter a name.':'No venues found within 650 m.')+(pending?'':errors.length?' Unavailable: '+errors.join(', ')+'.':'')
+ if(!pending){const retry=el(opts,'button','Search again');retry.type='button';retry.onclick=lookup}
+ }
+ try{for(const r of read())if(r.lat!==null&&dist(r.lat,r.lon)<=65)add(r.name,dist(r.lat,r.lon),'Saved here',-40)}catch{}
  render()
- if(!chosen&&s===session&&places.length===before)msg.textContent=label+(failed?'Hotel lookup unavailable.':'No hotel identified nearby.')+' Enter a name to remember it here.'
+ async function source(name,fn){
+ try{await fn()}catch(e){errors.push(name+(e.message.startsWith('HTTP')?' '+e.message:''))}
+ pending--;render()
  }
- let found=0
- try{
- const q='[out:json][timeout:7];nwr(around:200,'+a+','+b+')[name][~"^(amenity|tourism|shop|historic|leisure|railway|office|craft|building|public_transport)$"~"."];out center;'
+ function venue(n,x,y,k,v){
+ if(!/^(shop|tourism|amenity|historic|leisure|craft|railway|man_made)$/.test(k))return
+ const priority=k==='shop'||k==='historic'||/attraction|museum|gallery|viewpoint|place_of_worship|monument|castle|marketplace|memorial|park|theme_park|aquarium/.test(v)
+ add(n,dist(x,y),(k==='shop'?'Shop · ':'')+v.replaceAll('_',' '),priority?0:100)
+ }
+ const x=a.toFixed(4),y=b.toFixed(4)
+ await Promise.all([
+ source('Shops',async()=>{
+ const box=[a-.003,b-.004,a+.003,b+.004].map(v=>v.toFixed(4)).join(',')
+ const q='[out:json][timeout:12];nwr[name]('+box+');out center;'
  const data=await request('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q))
- if(s!==session||chosen)return
  for(const item of data.elements){
- const t=item.tags||{},pt=item.center||item,n=t['name:en']||t.name
- if(!n||!Number.isFinite(pt.lat)||t.boundary||t.place)continue
- const d=distance(pt.lat,pt.lon)
- if(d>400)continue
- const type=t.shop||t.amenity||t.tourism||t.historic||t.leisure||t.railway||t.office||t.craft||'building'
- places.push({n,detail:[n!==t.name?t.name:'',type.replaceAll('_',' '),'~'+d+' m'].filter(Boolean).join(' · '),score:d+(type==='building'?50:0)})
- found++
+ const t=item.tags||{},pt=item.center||item
+ for(const key of ['shop','historic','tourism','amenity','leisure','craft','railway','man_made'])if(t[key])venue(t['name:en']||t.name,pt.lat,pt.lon,key,t[key])
  }
- }catch{}
- if(!found&&!places.length)await hotels()
- else render()
+ if(data.remark)throw Error('partial')
+ }),
+ source('Nearby',async()=>{
+ const data=await request('https://photon.komoot.io/reverse?lat='+x+'&lon='+y+'&radius=0.5&limit=50&lang=en')
+ for(const f of data.features){const p=f.properties,[lon,lat]=f.geometry.coordinates;venue(p.name,lat,lon,p.osm_key,p.osm_value||'venue')}
+ }),
+ source('Landmarks',async()=>{
+ const data=await request('https://'+(a>24&&a<46&&b>122&&b<146?'ja':'en')+'.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord='+x+'%7C'+y+'&gsradius=650&gslimit=30&format=json&origin=*')
+ for(const p of data.query.geosearch)add(p.title,p.dist,'Wikipedia',10)
+ })])
 
  }
  await lookup()
- },failed,{enableHighAccuracy:true,timeout:15000,maximumAge:0})
+ }
 }
 $('check').onclick=()=>start(true);$('add').onclick=()=>start(false)
 $('closeBtn').onclick=()=>$('modal').close();$('modal').onclose=()=>session++
