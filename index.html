@@ -1,0 +1,126 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Waypoints</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f7ef;color:#143e37;font:16px system-ui}main{max-width:740px;margin:auto;padding:24px 18px 80px}header,nav,.row,section{display:flex;align-items:center;justify-content:space-between;gap:10px}header{font-weight:800;font-size:21px;letter-spacing:-.8px}small,footer{font:13px system-ui;color:#57736a;letter-spacing:0}button,input{font:inherit;color:inherit;border:1px solid #d6ded6;background:white;padding:12px;border-radius:14px;min-height:46px;cursor:pointer}button{font-weight:600}button:disabled{opacity:.45}nav{margin:28px 0 16px}nav button{width:46px;font-size:22px;padding:6px}h1{font:normal 34px Georgia;margin:0 0 4px}center{position:relative}#date{position:absolute;inset:0;width:100%;opacity:0}#map{background:#e3eadc;border-radius:22px;overflow:hidden;position:relative;height:clamp(195px,31vh,320px);display:grid;place-items:center}#map img{position:absolute;width:256px;height:256px}#map a{position:absolute;bottom:0;right:0;background:#fffe;color:inherit;font-size:11px;padding:3px}b{display:grid;place-items:center;background:#f7b454;color:#143e37;border:2px solid white;border-radius:50%;width:32px;height:32px;flex:none}#map b{position:absolute;transform:translate(-50%,-50%)}.primary{background:#10584a;color:white;width:100%;border:none;padding:17px;margin:15px 0;font-size:18px}section{margin:12px 0}h2{font:26px Georgia;margin:0}.row{padding:15px 0;border-bottom:1px solid #d6ded6}.row span{flex:1;overflow-wrap:anywhere}.row button{border:none;background:none}footer{margin-top:32px}dialog{width:min(94%,470px);border:0;border-radius:22px;color:inherit;padding:22px}dialog::backdrop{background:#062d2777}input,#options button{width:100%;margin:5px 0 12px;min-width:0}label{display:block;font-size:14px;flex:1;min-width:0}input{font-size:16px}#options{max-height:24vh;overflow:auto}#options button{text-align:left;margin:3px 0}#status{font-size:14px}time{font-variant-numeric:tabular-nums}
+button:active{background:#d9eadd;color:#143e37}#map{background:repeating-radial-gradient(ellipse at 95% 130%,#e6eee3 0 16px,#d1e2d5 17px 18px)}#map img{max-width:none}footer{line-height:1.6}#list{padding:12px 0}input[hidden]{display:none}</style>
+<main><header><span>◉　Waypoints</span><button id=today>Today</button></header>
+<nav><button id=prev aria-label="Previous day">‹</button><center><h1 id=heading></h1><small id=subtitle></small><input aria-label="Choose day" type=date id=date></center><button id=next aria-label="Next day">›</button></nav>
+<div id=map></div><button class=primary id=check>◎　Check in here</button>
+<section><h2>Timeline</h2><button id=add>＋ Add stop</button></section><div id=list></div>
+<section style="flex-wrap:wrap"><button id=bear>Bear .md</button><button id=backup>Backup</button><button id=restore>Restore</button><input hidden id=file type=file accept=".json,application/json"></section><footer>Stored in this browser only. Save a backup before clearing site data. Keep backups private. · Nearby names from OpenStreetMap via Overpass. Map tiles from OpenStreetMap reveal the area viewed. Only Check in here requests your location.</footer></main>
+<dialog id=modal><form id=form><header><span id=title></span><button type=button id=closeBtn aria-label=Cancel>×</button></header><p id=status></p><div id=options></div>
+<label>Place<input id=place required maxlength=120 placeholder="Type a place name"></label>
+<label>Local time<input id=clock type=time required></label>
+<details id=details><summary>Coordinates (optional)</summary><section><label>Latitude<input id=lat type=number step=any min=-90 max=90></label><label>Longitude<input id=lon type=number step=any min=-180 max=180></label></section></details>
+<button class=primary id=save>Save stop</button></form></dialog>
+<script>
+const $=id=>document.getElementById(id),day=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),now=()=>day(new Date()),date=$('date')
+let rows=[],version=0,session=0
+function el(parent,tag,text){let e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function draw(){
+ const m=$('map'),p=rows.map((r,i)=>({...r,n:i+1})).filter(r=>r.lat!==null)
+ m.replaceChildren()
+ if(!p.length){m.textContent='Your first GPS stop will appear here';return}
+ let w=m.clientWidth,h=m.clientHeight,z=16,x,y,X,Y,size
+ do{
+ size=256*2**z
+ x=p.map(r=>(r.lon+180)/360*size)
+ y=p.map(r=>(1-Math.asinh(Math.tan(Math.max(-85,Math.min(85,r.lat))*Math.PI/180))/Math.PI)*size/2)
+ X=Math.min(...x);Y=Math.min(...y)
+ if((Math.max(...x)-X<w-60&&Math.max(...y)-Y<h-60)||!z)break
+ z--
+ }while(true)
+ X=Math.round((X+Math.max(...x)-w)/2);Y=Math.round((Y+Math.max(...y)-h)/2)
+ function position(e,a,b){e.style.left=a+'px';e.style.top=b+'px'}
+ for(let i=Math.floor(X/256);i*256<X+w;i++)for(let j=Math.max(0,Math.floor(Y/256));j*256<Y+h&&j<2**z;j++){
+ let img=el(m,'img','');img.alt='';img.referrerPolicy='origin';img.src='https://tile.openstreetmap.org/'+z+'/'+((i+2**z)%2**z)+'/'+j+'.png';position(img,i*256-X,j*256-Y)}
+ p.forEach((r,i)=>{let pin=el(m,'b',r.n);pin.title=r.name;position(pin,x[i]-X,y[i]-Y)})
+ el(m,'a','© OpenStreetMap contributors').href='https://www.openstreetmap.org/copyright'
+}
+const key='waypoints.v1',read=()=>JSON.parse(localStorage.getItem(key)||'[]'),write=a=>localStorage.setItem(key,JSON.stringify(a))
+async function api(method='GET',data){
+ let a=read()
+ if(method==='POST')write([...a,{...data,day:date.value}])
+ else if(method==='DELETE')write(a.filter(r=>r.id!==data.id))
+ else return a.filter(r=>r.day===date.value).sort((a,b)=>a.time.localeCompare(b.time))
+}
+function download(name,text){
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:name.endsWith('json')?'application/json':'text/markdown'}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+function merge(a,b){
+ if(!Array.isArray(b))throw Error()
+ let ids=new Set(a.map(r=>r.id))
+ for(let r of b){
+ let {id,name,day:d,time,lat,lon}=r
+ if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||typeof name!=='string'||!name.trim()||name.length>120||typeof d!=='string'||day(new Date(d+'T12:00'))!==d||typeof time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||!(lat===null&&lon===null||Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180))throw Error()
+ if(!ids.has(id)){ids.add(id);a.push({id,name,day:d,time,lat,lon})}
+ }
+ return a
+}
+function markdown(d,a){
+ return '### '+new Date(d+'T12:00').toLocaleDateString('de-CH',{dateStyle:'full'})+'\n'+a.map(r=>{
+ let n=r.name.replace(/[\r\n]/g,' ').replace(/[\[\]*_\\]/g,c=>'\\'+c)
+ return '* **'+r.time+'** '+(r.lat===null?n:'['+n+'](https://maps.apple.com/?ll='+r.lat+','+r.lon+')')
+ }).join('\n')
+}
+$('backup').onclick=()=>download('Waypoints-'+now()+'.json',JSON.stringify(read(),null,2))
+$('bear').onclick=()=>rows.length?download(date.value+'.md',markdown(date.value,rows)):alert('No stops to export.')
+$('restore').onclick=()=>$('file').click()
+$('file').onchange=async e=>{
+ try{let f=e.target.files[0];if(!f)return
+ let a=read(),n=a.length;merge(a,JSON.parse(await f.text()))
+ if(confirm('Add '+(a.length-n)+' stops? Existing entries will be kept.')){write(a);show(date.value)}
+ }catch{alert('Restore failed. Check the JSON backup and available storage.')}finally{e.target.value=''}
+}
+async function show(d){date.max=now();
+ let v=++version;date.value=d||now();let t=new Date(date.value+'T12:00'),y=new Date();y.setDate(y.getDate()-1)
+ $('heading').textContent=d===now()?'Today':d===day(y)?'Yesterday':t.toLocaleDateString('en-GB',{weekday:'long'})
+ $('subtitle').textContent=t.toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})
+ $('next').disabled=date.value>=now();let l=$('list');l.textContent='Loading…';rows=[];draw()
+ try{let a=await api();if(v!==version)return;rows=a;draw();l.textContent=a.length?'':'No stops recorded yet.'
+ a.forEach((r,i)=>{let line=el(l,'div','');line.className='row';el(line,'b',i+1);el(line,'time',r.time);el(line,'span',r.name);let del=el(line,'button','×');del.ariaLabel='Delete '+r.name;del.onclick=async()=>{if(confirm('Delete '+r.name+'?'))try{await api('DELETE',{id:r.id});show(date.value)}catch{alert('Could not delete. Try again.')}}})
+ }catch{if(v===version){l.textContent='Browser storage unavailable. ';el(l,'button','Retry').onclick=()=>show(date.value)}}
+}
+for(let [id,n] of [['prev',-1],['next',1]])$(id).onclick=()=>{date.stepUp(n);show(date.value)}
+date.onchange=()=>show(date.value||now());$('today').onclick=()=>show(now())
+function start(gps){
+ const d=new Date(),s=++session,msg=$('status'),opts=$('options')
+ if(gps)show(day(d))
+ $('form').reset();$('details').open=false;opts.replaceChildren();$('clock').value=d.toTimeString().slice(0,5)
+ $('title').textContent=(gps?'Check in':'Add stop')+' · '+date.value
+ msg.textContent=gps?'Finding your location…':'Enter the time you were there.'
+ $('modal').showModal();$('save').disabled=gps
+ if(!gps)return
+ function failed(){if(s===session){msg.textContent='GPS unavailable. Allow location in Safari or enter a stop manually.';$('save').disabled=false}}
+ if(!navigator.geolocation)return failed()
+ navigator.geolocation.getCurrentPosition(async({coords:c})=>{
+ if(s!==session)return
+ const a=c.latitude,b=c.longitude
+ $('lat').value=a;$('lon').value=b;$('save').disabled=false
+ msg.textContent='GPS ±'+Math.round(c.accuracy)+' m · Looking for places…'
+ try{
+ const q='[out:json][timeout:8];is_in('+a+','+b+')->.zones;(nwr(around:110,'+a+','+b+')[name][~"^(amenity|shop|tourism|historic|leisure|railway|office|craft)$"~"."];area.zones[name][~"^(amenity|tourism|historic|leisure|shop)$"~"."];);out center 100;'
+ let res=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q}),credentials:'omit',signal:AbortSignal.timeout(12000)})
+ let data=await res.json();if(s!==session)return
+ let names=new Set()
+ for(let item of data.elements){let pt=item.center||item;item.dist=item.type==='area'?-1:Math.round(111320*Math.hypot(pt.lat-a,(pt.lon-b)*Math.cos(a*Math.PI/180)))}
+ for(let item of data.elements.sort((x,y)=>x.dist-y.dist)){
+ let t=item.tags,n=t['name:en']||t.name;if(names.has(n))continue;names.add(n)
+ let btn=el(opts,'button',n+(n!==t.name?' · '+t.name:'')+' · '+(item.dist<0?'within grounds':item.dist+' m'));btn.type='button';btn.onclick=()=>{$('place').value=n;msg.textContent='Confirm the place and save.';opts.replaceChildren()}
+ }
+ msg.textContent='GPS ±'+Math.round(c.accuracy)+' m · '+(names.size?'Choose a place or type its name.':'No nearby names found. Enter a name.')
+ }catch{if(s===session)msg.textContent='GPS captured. Lookup unavailable. Enter a name.'}
+ },failed,{enableHighAccuracy:true,timeout:15000,maximumAge:0})
+}
+$('check').onclick=()=>start(true);$('add').onclick=()=>start(false)
+$('closeBtn').onclick=()=>$('modal').close();$('modal').onclose=()=>session++
+$('form').onsubmit=async e=>{
+ e.preventDefault();if($('save').disabled)return
+ let name=$('place').value.trim(),lat=$('lat').value,lon=$('lon').value
+ if(!name||!!lat!==!!lon)return alert('Enter a name and either both coordinates or neither.')
+ $('save').disabled=true
+ try{await api('POST',{id:crypto.randomUUID(),name,time:$('clock').value,lat:lat?+lat:null,lon:lon?+lon:null});$('modal').close();show(date.value)}
+ catch{alert('Save failed. Check browser storage and retry.')}finally{$('save').disabled=false}
+}
+window.onresize=draw;window.onfocus=()=>{if(!$('modal').open)show(date.value)}
+date.max=now();show(now())
+</script></html>
