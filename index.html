@@ -6,7 +6,7 @@ button:active{background:#d9eadd;color:#143e37}#map{background:repeating-radial-
 <nav><button id=prev aria-label="Previous day">‹</button><center><h1 id=heading></h1><small id=subtitle></small><input aria-label="Choose day" type=date id=date></center><button id=next aria-label="Next day">›</button></nav>
 <div id=map></div><button class=primary id=check>◎　Check in here</button>
 <section><h2>Timeline</h2><button id=add>＋ Add stop</button></section><div id=list></div>
-<section style="flex-wrap:wrap"><button id=bear>Bear .md</button><button id=backup>Backup</button><button id=restore>Restore</button><input hidden id=file type=file accept=".json,application/json"></section><footer>Stored in this browser only. Save a backup before clearing site data. Keep backups private. · Nearby names from OpenStreetMap via Overpass and Nominatim. Map tiles from OpenStreetMap reveal the area viewed. Only Check in here requests your location.</footer></main>
+<section style="flex-wrap:wrap"><button id=bear>Bear .md</button><button id=backup>Backup</button><button id=restore>Restore</button><input hidden id=file type=file accept=".json,application/json"></section><footer>Waypoints 3 · Stored in this browser only. Save a backup before clearing site data. Keep backups private. · Nearby names from OpenStreetMap via Overpass and Nominatim. Map tiles from OpenStreetMap reveal the area viewed. Only Check in here requests your location.</footer></main>
 <dialog id=modal><form id=form><header><span id=title></span><button type=button id=closeBtn aria-label=Cancel>×</button></header><p id=status></p><div id=options></div>
 <label>Place<input id=place required maxlength=120 placeholder="Type a place name"></label>
 <label>Local time<input id=clock type=time required></label>
@@ -106,41 +106,65 @@ function start(gps){
  async function lookup(){
  opts.replaceChildren()
  msg.textContent=label+'Looking for places…'
- let places=[],reason='No named places found'
- try{
- const q='[out:json][timeout:7];nwr(around:160,'+a+','+b+')[name];out center;'
- const data=await request('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q))
- if(s!==session)return
- for(const item of data.elements){
- const t=item.tags||{},pt=item.center||item
- const n=t['name:en']||t.name
- if(!n||!Number.isFinite(pt.lat)||t.boundary||t.highway&&!t.amenity&&!t.shop&&t.highway!=='bus_stop')continue
- const dist=Math.round(111320*Math.hypot(pt.lat-a,(pt.lon-b)*Math.cos(a*Math.PI/180)))
- if(dist>600)continue
- const type=t.shop||t.amenity||t.tourism||t.historic||t.leisure||t.railway||t.office||''
- places.push({n,detail:[n!==t.name?t.name:'',type.replaceAll('_',' '),'~'+dist+' m'].filter(Boolean).join(' · '),score:dist+(type?0:65)})
- }
- }catch(e){reason='Nearby lookup failed ('+e.message+')'}
- if(s!==session)return
- if(!places.length){
- msg.textContent=label+'Checking the nearest address…'
- try{
- const r=await request('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&lat='+a+'&lon='+b)
- const n=r.name||r.display_name?.split(',').slice(0,3).join(', ')
- if(n)places.push({n,detail:'Nearest mapped place or address',score:0})
- }catch{}
- }
- if(s!==session)return
- const names=new Set()
+ const places=[],distance=(x,y)=>Math.round(111320*Math.hypot(x-a,(y-b)*Math.cos(a*Math.PI/180)))
+ let chosen=false
+ function render(loading=false){
+ if(s!==session||chosen)return
+ opts.replaceChildren()
+ const seen=new Set()
  for(const {n,detail} of places.sort((x,y)=>x.score-y.score)){
- if(names.has(n))continue
- names.add(n)
+ if(seen.has(n))continue
+ seen.add(n)
  const btn=el(opts,'button',n);btn.type='button';el(btn,'small',detail).style.display='block'
- btn.onclick=()=>{$('place').value=n.slice(0,120);msg.textContent='Confirm the place and save.';opts.replaceChildren()}
+ btn.onclick=()=>{chosen=true;$('place').value=n.slice(0,120);msg.textContent='Confirm the place and save.';opts.replaceChildren()}
  }
- msg.textContent=label+(names.size?'Select a suggestion or type a name.':reason+'. Enter a name or retry.')
- if(!names.size){const retry=el(opts,'button','Retry nearby search');retry.type='button';retry.onclick=lookup}
- opts.scrollTop=0
+ msg.textContent=label+(loading?'Looking for nearby venues…':seen.size?'Choose a venue or enter its name.':'No venue identified. Enter a name to remember it here.')
+ if(!loading){
+ const btn=el(opts,'button','Search nearby hotels');btn.type='button';btn.onclick=hotels
+ if(!seen.size){const retry=el(opts,'button','Retry nearby search');retry.type='button';retry.onclick=lookup}
+ }
+ }
+ try{for(const r of read()){
+ if(r.lat===null)continue
+ const d=distance(r.lat,r.lon)
+ if(d<=65)places.push({n:r.name,detail:'Saved here · ~'+d+' m',score:d-50})
+ }}catch{}
+ render(true)
+ async function hotels(){
+ if(chosen||s!==session)return
+ msg.textContent=label+'Searching for hotels…'
+ const box=[b-.004,a+.003,b+.004,a-.003].join(',')
+ const before=places.length
+ let failed=false
+ opts.querySelectorAll('button').forEach(btn=>{if(!btn.querySelector('small'))btn.disabled=true})
+ try{
+ const hotels=await request('https://nominatim.openstreetmap.org/search?format=jsonv2&q=%5Bhotel%5D&bounded=1&limit=15&viewbox='+box)
+ for(const r of hotels){
+ const d=distance(+r.lat,+r.lon)
+ if(r.name&&d<=350&&['hotel','guest_house','hostel','motel','resort'].includes(r.type))places.push({n:r.name,detail:'Hotel · ~'+d+' m',score:d-35})
+ }
+ }catch{failed=true}
+ render()
+ if(!chosen&&s===session&&places.length===before)msg.textContent=label+(failed?'Hotel lookup unavailable.':'No hotel identified nearby.')+' Enter a name to remember it here.'
+ }
+ let found=0
+ try{
+ const q='[out:json][timeout:7];nwr(around:200,'+a+','+b+')[name][~"^(amenity|tourism|shop|historic|leisure|railway|office|craft|building|public_transport)$"~"."];out center;'
+ const data=await request('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q))
+ if(s!==session||chosen)return
+ for(const item of data.elements){
+ const t=item.tags||{},pt=item.center||item,n=t['name:en']||t.name
+ if(!n||!Number.isFinite(pt.lat)||t.boundary||t.place)continue
+ const d=distance(pt.lat,pt.lon)
+ if(d>400)continue
+ const type=t.shop||t.amenity||t.tourism||t.historic||t.leisure||t.railway||t.office||t.craft||'building'
+ places.push({n,detail:[n!==t.name?t.name:'',type.replaceAll('_',' '),'~'+d+' m'].filter(Boolean).join(' · '),score:d+(type==='building'?50:0)})
+ found++
+ }
+ }catch{}
+ if(!found&&!places.length)await hotels()
+ else render()
+
  }
  await lookup()
  },failed,{enableHighAccuracy:true,timeout:15000,maximumAge:0})
